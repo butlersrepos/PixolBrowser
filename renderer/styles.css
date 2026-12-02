@@ -2228,7 +2228,8 @@ body:has(#active-tag-filters:not(.hidden)) #main { height: calc(100vh - 44px - 3
   color: var(--text, #eee);
   border: 1px solid var(--border, #555);
   box-shadow: 0 2px 8px rgba(0,0,0,0.4);
-  white-space: nowrap;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
   opacity: 0;
   transition: opacity 0.12s;
 }
