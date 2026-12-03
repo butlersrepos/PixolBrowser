@@ -1371,13 +1371,30 @@ async function refreshExternalEditor() {
     const editor = await window.api.getExternalEditor(state.metadata?.externalEditor || null);
     if (request !== externalEditorRequest) return;
     const button = document.getElementById('carousel-open-external');
-    document.getElementById('carousel-open-external-label').textContent = editor.name ? `Open in ${editor.name}` : 'Open Externally';
+    const label = editor.name ? `Open in ${editor.name}` : 'Open externally';
+    document.getElementById('carousel-open-external-label').textContent = editor.name ? label : 'Open Externally';
     button.title = editor.path || 'Open with the system default app';
+    const detailButton = document.getElementById('btn-open-external');
+    detailButton.setAttribute('aria-label', label);
+    detailButton.title = editor.path ? `${label} — ${editor.path}` : label;
     const choice = document.getElementById('settings-external-editor-choice');
     choice.textContent = `${state.metadata?.externalEditor ? '' : 'Auto: '}${editor.name || 'System default'}${editor.source === 'running' && editor.path.includes('/Steam/') ? ' (Steam)' : ''}`;
     choice.title = editor.path || 'System default app';
   } catch (error) {
-    showExternalEditorError(error.message || 'Could not find external editor');
+    if (request === externalEditorRequest) {
+      showExternalEditorError(error.message || 'Could not find external editor');
+    }
+  }
+}
+
+async function openInExternalEditor(filePath) {
+  if (!filePath || !window.api.openInExternalEditor) return;
+  try {
+    const result = await window.api.openInExternalEditor(filePath, state.metadata?.externalEditor || null);
+    if (!result.ok) showExternalEditorError(result.error);
+    else refreshExternalEditor();
+  } catch (error) {
+    showExternalEditorError(error.message || 'Could not open image');
   }
 }
 
@@ -1402,6 +1419,11 @@ function updateDetailPanel() {
   inspectBadge.textContent = count > 0 ? count : '';
   inspectBadge.style.display = count > 0 ? '' : 'none';
   inspectHint.style.visibility = count === 0 ? 'visible' : 'hidden';
+
+  const externalButton = document.getElementById('btn-open-external');
+  const showExternalButton = count === 1 && window.api.openInExternalEditor;
+  externalButton.style.display = showExternalButton ? '' : 'none';
+  if (showExternalButton) refreshExternalEditor();
 
   if (count === 0) {
     content.classList.add('hidden');
@@ -2115,9 +2137,9 @@ function setupFastTooltips() {
     timer = setTimeout(() => {
       tip.textContent = text;
       const rect = el.getBoundingClientRect();
-      tip.style.left = rect.left + rect.width / 2 + 'px';
+      const centeredLeft = rect.left + (rect.width - tip.offsetWidth) / 2;
+      tip.style.left = Math.max(8, Math.min(centeredLeft, window.innerWidth - tip.offsetWidth - 8)) + 'px';
       tip.style.top = rect.bottom + 6 + 'px';
-      tip.style.transform = 'translateX(-50%)';
       tip.classList.add('visible');
     }, 400);
   });
@@ -2128,7 +2150,7 @@ function setupFastTooltips() {
     clearTimeout(timer);
     tip.classList.remove('visible');
     // Restore title for accessibility
-    el.setAttribute('title', el.dataset.tip);
+    if (!el.hasAttribute('title')) el.setAttribute('title', el.dataset.tip);
     delete el.dataset.tip;
     activeEl = null;
   });
@@ -3607,17 +3629,9 @@ function setupCarousel() {
 
   // Open the image currently shown in Inspect.
   const externalBtn = document.getElementById('carousel-open-external');
-  externalBtn.style.display = window.api.chooseExternalEditor ? '' : 'none';
-  externalBtn.addEventListener('click', async () => {
-    if (!window.api.openInExternalEditor) return;
-    try {
-      const filePath = carousel.items[carousel.currentIndex];
-      const result = await window.api.openInExternalEditor(filePath, state.metadata?.externalEditor || null);
-      if (!result.ok) showExternalEditorError(result.error);
-      else refreshExternalEditor();
-    } catch (error) {
-      showExternalEditorError(error.message || 'Could not open image');
-    }
+  externalBtn.style.display = window.api.openInExternalEditor ? '' : 'none';
+  externalBtn.addEventListener('click', () => {
+    openInExternalEditor(carousel.items[carousel.currentIndex]);
   });
 
   // Carousel background mode bar
@@ -4817,6 +4831,12 @@ async function init() {
       } catch (err) {
         console.error('showItemInFolder failed:', err);
       }
+    }
+  });
+
+  document.getElementById('btn-open-external').addEventListener('click', () => {
+    if (state.selectedImages.size === 1) {
+      openInExternalEditor([...state.selectedImages][0]);
     }
   });
 

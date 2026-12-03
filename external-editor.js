@@ -1,6 +1,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
+const { X_OK } = require('node:fs').constants;
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 
@@ -8,6 +9,28 @@ const run = promisify(execFile);
 
 async function exists(file) {
   try { await fs.access(file); return true; } catch { return false; }
+}
+
+async function isMacAsepriteBundle(bundle) {
+  try {
+    await fs.access(path.join(bundle, 'Contents/MacOS/aseprite'), X_OK);
+    return true;
+  } catch {
+    try {
+      const { stdout } = await run('/usr/bin/plutil', [
+        '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(bundle, 'Contents/Info.plist'),
+      ]);
+      return stdout.trim() === 'org.aseprite.Aseprite';
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function isAsepriteSteamShortcut(bundle) {
+  if (await isMacAsepriteBundle(bundle)) return false;
+  const launcher = await fs.readFile(path.join(bundle, 'Contents/MacOS/run.sh'), 'utf8').catch(() => '');
+  return launcher.includes('steam://run/431730');
 }
 
 function macAppPath(executable) {
@@ -28,7 +51,7 @@ async function runningAseprite(platform = process.platform) {
       if (platform === 'darwin') {
         const result = await run('ps', ['-o', 'command=', '-p', pid]);
         const appPath = macAppPath(result.stdout.trim());
-        if (appPath && await exists(appPath)) return appPath;
+        if (appPath && await isMacAsepriteBundle(appPath)) return appPath;
       } else {
         const executable = await fs.realpath(`/proc/${pid}/exe`);
         if (await exists(executable)) return executable;
@@ -61,9 +84,9 @@ function asepriteLocations(platform = process.platform) {
   ];
 }
 
-async function installedAseprite(platform = process.platform) {
-  for (const candidate of asepriteLocations(platform)) {
-    if (await exists(candidate)) return candidate;
+async function installedAseprite(platform = process.platform, locations = asepriteLocations(platform)) {
+  for (const candidate of locations) {
+    if (platform === 'darwin' ? await isMacAsepriteBundle(candidate) : await exists(candidate)) return candidate;
   }
   if (platform !== 'win32') {
     try {
@@ -80,11 +103,11 @@ function programName(program) {
   return name === 'aseprite' ? 'Aseprite' : name;
 }
 
-async function resolveExternalEditor(choice) {
+async function resolveExternalEditor(choice, { findRunning = runningAseprite, findInstalled = installedAseprite } = {}) {
   if (choice) return { name: programName(choice), path: choice, source: 'chosen' };
-  const running = await runningAseprite();
+  const running = await findRunning();
   if (running) return { name: 'Aseprite', path: running, source: 'running' };
-  const installed = await installedAseprite();
+  const installed = await findInstalled();
   if (installed) return { name: 'Aseprite', path: installed, source: 'installed' };
   return { name: null, path: null, source: 'default' };
 }
@@ -98,6 +121,9 @@ async function openExternalFile(filePath, editor, shell) {
   }
   if (!await exists(editor.path)) throw new Error('External editor was not found');
   if (process.platform === 'darwin' && editor.path.toLowerCase().endsWith('.app')) {
+    if (await isAsepriteSteamShortcut(editor.path)) {
+      throw new Error("That's a Steam shortcut. Choose the real Aseprite.app");
+    }
     // Launch Services sends this document to the existing instance of this exact app.
     await run('open', ['-a', editor.path, filePath]);
   } else {
@@ -109,4 +135,4 @@ async function openExternalFile(filePath, editor, shell) {
   }
 }
 
-module.exports = { resolveExternalEditor, openExternalFile, macAppPath, asepriteLocations };
+module.exports = { resolveExternalEditor, openExternalFile, macAppPath, asepriteLocations, installedAseprite };
